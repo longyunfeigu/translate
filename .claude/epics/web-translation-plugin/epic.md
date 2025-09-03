@@ -4,7 +4,7 @@ status: backlog
 created: 2025-09-03T08:54:38Z
 progress: 0%
 prd: .claude/prds/web-translation-plugin.md
-github: [Will be updated when synced to GitHub]
+github: https://github.com/longyunfeigu/translate/issues/1
 ---
 
 # Epic: web-translation-plugin
@@ -75,15 +75,15 @@ github: [Will be updated when synced to GitHub]
 - **风险项**: Chrome Extension API的学习曲线和调试复杂度
 
 ## Tasks Created
-- [ ] 001.md - 项目初始化和Manifest配置 (parallel: true)
-- [ ] 002.md - Service Worker后台服务架构 (parallel: false, depends on: 001)
-- [ ] 003.md - 配置管理和存储模块 (parallel: true, depends on: 001)
-- [ ] 004.md - OpenAI API集成模块 (parallel: true, depends on: 002, 003)
-- [ ] 005.md - 内容脚本和右键菜单 (parallel: true, depends on: 002)
-- [ ] 006.md - 消息传递和协调机制 (parallel: false, depends on: 002, 004, 005)
-- [ ] 007.md - 侧边栏UI界面 (parallel: true, depends on: 006)
-- [ ] 008.md - 配置选项页面 (parallel: true, depends on: 003)
-- [ ] 009.md - 端到端测试和验证 (parallel: false, depends on: 007, 008)
+- [ ] #2 - 项目初始化和Manifest配置 (parallel: true)
+- [ ] #3 - Service Worker后台服务架构 (parallel: false, depends on: #2)
+- [ ] #4 - 配置管理和存储模块 (parallel: true, depends on: #2)
+- [ ] #5 - OpenAI API集成模块 (parallel: true, depends on: #3, #4)
+- [ ] #6 - 内容脚本和右键菜单 (parallel: true, depends on: #3)
+- [ ] #7 - 消息传递和协调机制 (parallel: false, depends on: #3, #5, #6)
+- [ ] #8 - 侧边栏UI界面 (parallel: true, depends on: #7)
+- [ ] #9 - 配置选项页面 (parallel: true, depends on: #4)
+- [ ] #10 - 端到端测试和验证 (parallel: false, depends on: #8, #9)
 
 Total tasks: 9
 Parallel tasks: 6
