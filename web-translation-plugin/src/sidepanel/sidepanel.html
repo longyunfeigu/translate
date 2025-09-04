@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>网页翻译插件 - 侧边栏</title>
+    <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+    <div id="app">
+        <!-- 头部区域 -->
+        <div class="header">
+            <h1 class="title">网页翻译</h1>
+            <div class="status-indicator" id="statusIndicator">
+                <span class="status-dot"></span>
+                <span class="status-text">就绪</span>
+            </div>
+        </div>
+        
+        <!-- 主内容区域 -->
+        <div class="content">
+            <!-- 翻译结果显示区域 -->
+            <div class="translation-result" id="translationResult">
+                <div class="result-empty" id="resultEmpty">
+                    <div class="empty-icon">📝</div>
+                    <p>选择网页文本并右键翻译，结果将显示在这里</p>
+                </div>
+                
+                <div class="result-content" id="resultContent" style="display: none;">
+                    <div class="source-section">
+                        <div class="section-header">
+                            <span class="section-title">原文</span>
+                            <div class="section-meta">
+                                <span class="detected-lang" id="detectedLang">auto</span>
+                                <button class="copy-btn" id="copySourceBtn" title="复制原文">
+                                    <span class="copy-icon">📋</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="text-content source-text" id="sourceText"></div>
+                    </div>
+                    
+                    <div class="translation-section">
+                        <div class="section-header">
+                            <span class="section-title">译文</span>
+                            <div class="section-meta">
+                                <span class="target-lang" id="targetLang">zh-CN</span>
+                                <button class="copy-btn" id="copyTranslationBtn" title="复制译文">
+                                    <span class="copy-icon">📋</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="text-content translation-text" id="translationText"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 加载状态 -->
+            <div class="loading-state" id="loadingState" style="display: none;">
+                <div class="loading-spinner"></div>
+                <div class="loading-text">
+                    <span>正在翻译...</span>
+                    <div class="loading-progress">
+                        <div class="progress-bar" id="progressBar"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 错误消息显示 -->
+            <div class="error-message" id="errorMessage" style="display: none;">
+                <div class="error-icon">⚠️</div>
+                <div class="error-content">
+                    <div class="error-title">翻译失败</div>
+                    <div class="error-details" id="errorDetails"></div>
+                    <div class="error-suggestions" id="errorSuggestions"></div>
+                </div>
+            </div>
+            
+            <!-- 历史记录区域 -->
+            <div class="history-section" id="historySection">
+                <div class="section-header collapsible" id="historyHeader">
+                    <span class="section-title">翻译历史</span>
+                    <span class="expand-icon">▼</span>
+                </div>
+                <div class="history-list" id="historyList">
+                    <!-- 历史记录项将动态插入 -->
+                </div>
+            </div>
+        </div>
+        
+        <!-- 操作按钮区域 -->
+        <div class="actions">
+            <button id="retryBtn" class="action-btn retry-btn" title="重新翻译" disabled>
+                <span class="btn-icon">🔄</span>
+                <span class="btn-text">重试</span>
+            </button>
+            
+            <button id="clearBtn" class="action-btn clear-btn" title="清空结果">
+                <span class="btn-icon">🗑️</span>
+                <span class="btn-text">清空</span>
+            </button>
+            
+            <button id="settingsBtn" class="action-btn settings-btn" title="打开设置">
+                <span class="btn-icon">⚙️</span>
+                <span class="btn-text">设置</span>
+            </button>
+        </div>
+        
+        <!-- 底部状态栏 -->
+        <div class="footer">
+            <div class="stats">
+                <span class="stat-item">
+                    <span class="stat-label">本次使用:</span>
+                    <span class="stat-value" id="sessionCount">0</span>
+                </span>
+                <span class="stat-item">
+                    <span class="stat-label">总计:</span>
+                    <span class="stat-value" id="totalCount">0</span>
+                </span>
+            </div>
+            <div class="connection-status" id="connectionStatus">
+                <span class="connection-dot"></span>
+                <span class="connection-text">已连接</span>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Toast 通知 -->
+    <div class="toast" id="toast">
+        <div class="toast-content" id="toastContent"></div>
+    </div>
+    
+    <!-- 确认对话框 -->
+    <div class="modal" id="confirmModal" style="display: none;">
+        <div class="modal-overlay"></div>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title" id="modalTitle">确认操作</h3>
+            </div>
+            <div class="modal-body">
+                <p class="modal-message" id="modalMessage"></p>
+            </div>
+            <div class="modal-actions">
+                <button class="modal-btn cancel-btn" id="modalCancelBtn">取消</button>
+                <button class="modal-btn confirm-btn" id="modalConfirmBtn">确认</button>
+            </div>
+        </div>
+    </div>
+    
+    <script src="../messaging/message-types.js"></script>
+    <script src="sidepanel.js"></script>
+</body>
+</html>
