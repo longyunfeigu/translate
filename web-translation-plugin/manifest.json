@@ -28,8 +28,14 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["src/content/content.js"],
-      "run_at": "document_end"
+      "js": [
+        "src/content/text-selector.js",
+        "src/content/menu-handler.js",
+        "src/content/content.js"
+      ],
+      "css": ["src/styles/content.css"],
+      "run_at": "document_end",
+      "all_frames": false
     }
   ],
   "icons": {

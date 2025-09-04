@@ -66,18 +66,59 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 async function createContextMenu() {
   return new Promise((resolve, reject) => {
     chrome.contextMenus.removeAll(() => {
-      chrome.contextMenus.create({
-        id: 'translate-text',
-        title: '翻译选中文本',
-        contexts: ['selection']
-      }, () => {
-        if (chrome.runtime.lastError) {
-          reject(chrome.runtime.lastError);
-        } else {
-          console.log('Context menu created successfully');
-          resolve();
-        }
-      });
+      try {
+        // 主翻译菜单
+        chrome.contextMenus.create({
+          id: 'translate-text',
+          title: '翻译选中文本',
+          contexts: ['selection']
+        });
+        
+        // 翻译子菜单
+        chrome.contextMenus.create({
+          id: 'translate-to-chinese',
+          title: '翻译为中文',
+          contexts: ['selection'],
+          parentId: 'translate-text'
+        });
+        
+        chrome.contextMenus.create({
+          id: 'translate-to-english',
+          title: '翻译为英文',
+          contexts: ['selection'],
+          parentId: 'translate-text'
+        });
+        
+        chrome.contextMenus.create({
+          id: 'translate-auto',
+          title: '自动检测语言',
+          contexts: ['selection'],
+          parentId: 'translate-text'
+        });
+        
+        // 分隔线
+        chrome.contextMenus.create({
+          id: 'separator1',
+          type: 'separator',
+          contexts: ['selection'],
+          parentId: 'translate-text'
+        });
+        
+        // 快速操作
+        chrome.contextMenus.create({
+          id: 'copy-translation',
+          title: '复制翻译结果',
+          contexts: ['selection'],
+          parentId: 'translate-text',
+          enabled: false // 初始禁用，有翻译结果时启用
+        });
+        
+        console.log('Context menu created successfully with submenus');
+        resolve();
+      } catch (error) {
+        console.error('Error creating context menu:', error);
+        reject(error);
+      }
     });
   });
 }
@@ -116,25 +157,135 @@ async function cleanupExpiredData() {
 
 // 右键菜单点击事件
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === 'translate-text' && info.selectionText) {
-    console.log('Context menu clicked, selected text:', info.selectionText);
+  if (!info.selectionText) {
+    console.warn('No text selected for translation');
+    return;
+  }
+
+  console.log('Context menu clicked:', info.menuItemId, 'selected text:', info.selectionText.substring(0, 50));
+  
+  try {
+    let targetLang = 'zh-CN'; // 默认翻译目标语言
+    let action = 'translateText';
     
-    try {
-      // 发送消息给内容脚本处理翻译
-      const response = await sendMessageWithRetry(tab.id, {
-        action: 'translateText',
-        text: info.selectionText,
-        timestamp: Date.now()
-      });
-      
-      if (!response.success) {
-        console.warn('Failed to handle context menu translation:', response.error);
-      }
-    } catch (error) {
-      console.error('Error handling context menu click:', error);
+    // 根据菜单项确定操作类型和目标语言
+    switch (info.menuItemId) {
+      case 'translate-text':
+      case 'translate-auto':
+        // 自动检测源语言并选择合适的目标语言
+        const detectedLang = detectLanguageFromText(info.selectionText);
+        targetLang = detectedLang === 'zh' ? 'en' : 'zh-CN';
+        break;
+        
+      case 'translate-to-chinese':
+        targetLang = 'zh-CN';
+        break;
+        
+      case 'translate-to-english':
+        targetLang = 'en';
+        break;
+        
+      case 'copy-translation':
+        action = 'copyLastTranslation';
+        break;
+        
+      default:
+        console.warn('Unknown menu item:', info.menuItemId);
+        return;
     }
+    
+    // 发送消息给内容脚本处理翻译
+    const response = await sendMessageWithRetry(tab.id, {
+      action,
+      text: info.selectionText,
+      targetLang,
+      source: 'context_menu',
+      menuItemId: info.menuItemId,
+      pageUrl: tab.url,
+      timestamp: Date.now()
+    });
+    
+    if (response && response.success) {
+      console.log('Context menu action completed successfully');
+      
+      // 如果是翻译操作且成功，启用复制菜单项
+      if (action === 'translateText') {
+        updateContextMenuState(true);
+      }
+    } else {
+      console.warn('Failed to handle context menu action:', response?.error);
+    }
+    
+  } catch (error) {
+    console.error('Error handling context menu click:', error);
   }
 });
+
+// 简单语言检测函数
+function detectLanguageFromText(text) {
+  if (!text || typeof text !== 'string') {
+    return 'unknown';
+  }
+  
+  // 简单的语言检测逻辑
+  const chineseRegex = /[\u4e00-\u9fff]/;
+  const japaneseRegex = /[\u3040-\u309f\u30a0-\u30ff]/;
+  const koreanRegex = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
+  const arabicRegex = /[\u0600-\u06ff]/;
+  const cyrillicRegex = /[\u0400-\u04ff]/;
+  
+  if (chineseRegex.test(text)) return 'zh';
+  if (japaneseRegex.test(text)) return 'ja';
+  if (koreanRegex.test(text)) return 'ko';
+  if (arabicRegex.test(text)) return 'ar';
+  if (cyrillicRegex.test(text)) return 'ru';
+  
+  return 'en'; // 默认为英文
+}
+
+// 更新右键菜单状态
+function updateContextMenuState(hasTranslation = false) {
+  try {
+    chrome.contextMenus.update('copy-translation', {
+      enabled: hasTranslation
+    }, () => {
+      if (chrome.runtime.lastError) {
+        console.warn('Failed to update context menu state:', chrome.runtime.lastError);
+      } else {
+        console.log('Context menu state updated, copy enabled:', hasTranslation);
+      }
+    });
+  } catch (error) {
+    console.error('Error updating context menu state:', error);
+  }
+}
+
+// 动态更新菜单标题
+function updateMenuTitle(detectedLang, targetLang) {
+  try {
+    const langNames = {
+      'zh': '中文',
+      'en': '英文',
+      'ja': '日语',
+      'ko': '韩语',
+      'ar': '阿拉伯语',
+      'ru': '俄语'
+    };
+    
+    const sourceLangName = langNames[detectedLang] || '未知语言';
+    const targetLangName = langNames[targetLang] || '未知语言';
+    
+    chrome.contextMenus.update('translate-text', {
+      title: `翻译 (${sourceLangName} → ${targetLangName})`
+    }, () => {
+      if (chrome.runtime.lastError) {
+        console.warn('Failed to update menu title:', chrome.runtime.lastError);
+      }
+    });
+  } catch (error) {
+    console.error('Error updating menu title:', error);
+  }
+}
 
 // 初始化消息处理系统
 function initializeMessageSystem() {
