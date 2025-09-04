@@ -1,8 +1,14 @@
 // Web Translation Plugin - Options Script
 // 处理设置页面的交互逻辑
 
+// 导入配置管理器和存储服务（通过service worker）
+let configManager = null;
+
 document.addEventListener('DOMContentLoaded', async () => {
   console.log('Options page loaded');
+  
+  // 初始化配置管理器
+  await initializeConfigManager();
   
   // 获取DOM元素
   const elements = {
@@ -31,13 +37,36 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 绑定事件监听器
   bindEventListeners();
   
+  // 初始化配置管理器
+  async function initializeConfigManager() {
+    try {
+      // 通过消息传递获取配置管理器实例
+      const response = await chrome.runtime.sendMessage({
+        action: 'getConfigManager'
+      });
+      
+      if (response && response.success) {
+        configManager = response.configManager;
+        console.log('ConfigManager initialized');
+      } else {
+        throw new Error('Failed to initialize ConfigManager');
+      }
+    } catch (error) {
+      console.error('Failed to initialize ConfigManager:', error);
+      showStatus('配置管理器初始化失败', 'error');
+    }
+  }
+  
   // 加载设置
   async function loadSettings() {
     try {
-      const response = await chrome.runtime.sendMessage({ action: 'getSettings' });
+      const response = await chrome.runtime.sendMessage({ 
+        action: 'getConfig',
+        key: null // 获取所有配置
+      });
       
       if (response && response.success) {
-        const settings = response.settings;
+        const settings = response.config;
         
         // 填充表单
         elements.apiKey.value = settings.apiKey || '';
@@ -130,8 +159,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       
       // 发送保存请求
       const response = await chrome.runtime.sendMessage({
-        action: 'saveSettings',
-        settings: settings
+        action: 'setConfig',
+        config: settings
       });
       
       if (response && response.success) {
@@ -139,12 +168,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         elements.saveBtn.textContent = '保存设置';
         elements.saveBtn.style.background = '#28a745';
       } else {
-        throw new Error('保存失败');
+        const errorMsg = response?.error || '保存失败';
+        throw new Error(errorMsg);
       }
       
     } catch (error) {
       console.error('Failed to save settings:', error);
-      showStatus('保存设置失败', 'error');
+      showStatus(`保存设置失败: ${error.message}`, 'error');
     } finally {
       elements.saveBtn.disabled = false;
     }
@@ -157,27 +187,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     
     try {
-      // 重置表单到默认值
-      elements.apiKey.value = '';
-      elements.apiModel.value = 'gpt-3.5-turbo';
-      elements.defaultTargetLang.value = 'zh-CN';
-      elements.translationStyle.value = 'standard';
-      elements.autoDetectLang.checked = true;
-      elements.showOriginal.checked = false;
-      elements.displayMode.value = 'popup';
-      elements.enableShortcuts.checked = true;
-      elements.enableContextMenu.checked = true;
-      elements.maxTextLength.value = 2000;
-      elements.requestTimeout.value = 30;
-      elements.cacheTranslations.checked = true;
+      // 调用配置管理器的重置功能
+      const response = await chrome.runtime.sendMessage({
+        action: 'resetConfig'
+      });
       
-      showStatus('已恢复默认设置，点击保存应用更改', 'info');
-      elements.saveBtn.textContent = '保存设置 *';
-      elements.saveBtn.style.background = '#e67e22';
+      if (response && response.success) {
+        // 重新加载设置到表单
+        await loadSettings();
+        
+        showStatus('已恢复默认设置', 'success');
+        elements.saveBtn.textContent = '保存设置';
+        elements.saveBtn.style.background = '#28a745';
+      } else {
+        throw new Error(response?.error || '重置失败');
+      }
       
     } catch (error) {
       console.error('Failed to reset settings:', error);
-      showStatus('恢复默认设置失败', 'error');
+      showStatus(`恢复默认设置失败: ${error.message}`, 'error');
     }
   }
   
@@ -190,13 +218,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     
+    // 验证API Key格式
+    if (!apiKey.startsWith('sk-')) {
+      showStatus('API Key格式错误，应以"sk-"开头', 'error');
+      return;
+    }
+    
+    if (apiKey.length < 10) {
+      showStatus('API Key长度不能少于10个字符', 'error');
+      return;
+    }
+    
     try {
       elements.testBtn.disabled = true;
       elements.testBtn.textContent = '测试中...';
       
       // 发送测试请求
       const response = await chrome.runtime.sendMessage({
-        action: 'testApiKey'
+        action: 'testApiConnection',
+        apiKey: apiKey,
+        apiModel: elements.apiModel.value
       });
       
       if (response && response.success) {
@@ -218,19 +259,37 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 验证表单
   function validateForm() {
     let isValid = true;
+    let errors = [];
+    
+    // 验证API Key格式
+    const apiKey = elements.apiKey.value.trim();
+    if (apiKey && !apiKey.startsWith('sk-')) {
+      errors.push('API Key格式错误，应以"sk-"开头');
+      isValid = false;
+    }
+    
+    if (apiKey && apiKey.length < 10) {
+      errors.push('API Key长度不能少于10个字符');
+      isValid = false;
+    }
     
     // 验证最大文本长度
     const maxLength = parseInt(elements.maxTextLength.value);
-    if (maxLength < 100 || maxLength > 4000) {
-      showStatus('最大文本长度必须在100-4000之间', 'error');
+    if (isNaN(maxLength) || maxLength < 100 || maxLength > 4000) {
+      errors.push('最大文本长度必须在100-4000之间');
       isValid = false;
     }
     
     // 验证请求超时
     const timeout = parseInt(elements.requestTimeout.value);
-    if (timeout < 5 || timeout > 60) {
-      showStatus('请求超时必须在5-60秒之间', 'error');
+    if (isNaN(timeout) || timeout < 5 || timeout > 60) {
+      errors.push('请求超时必须在5-60秒之间');
       isValid = false;
+    }
+    
+    // 显示第一个错误
+    if (!isValid && errors.length > 0) {
+      showStatus(errors[0], 'error');
     }
     
     return isValid;

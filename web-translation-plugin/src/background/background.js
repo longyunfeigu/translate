@@ -314,7 +314,9 @@ function initializeMessageSystem() {
   messageRouter.register('getErrorStats', handleGetErrorStats);
   messageRouter.register('clearErrors', handleClearErrors);
   
-  // 新增配置管理相关处理器
+  // 新的配置管理相关处理器（用于options页面）
+  messageRouter.register('getConfig', handleGetConfig);
+  messageRouter.register('setConfig', handleSetConfig, { rateLimit: 50 });
   messageRouter.register('resetConfig', handleResetConfig, { rateLimit: 5 });
   messageRouter.register('validateConfig', handleValidateConfig, { rateLimit: 20 });
   messageRouter.register('getConfigStats', handleGetConfigStats);
@@ -322,6 +324,7 @@ function initializeMessageSystem() {
   messageRouter.register('importConfig', handleImportConfig, { rateLimit: 5 });
   messageRouter.register('getStorageUsage', handleGetStorageUsage);
   messageRouter.register('getStorageStats', handleGetStorageStats);
+  messageRouter.register('testApiConnection', handleTestApiConnection, { rateLimit: 10 });
   
   console.log('Message handling system initialized');
 }
@@ -675,6 +678,75 @@ setInterval(() => {
 }, 3600000); // 每小时执行一次
 
 // 新增配置管理相关处理器实现
+
+async function handleGetConfig(request) {
+  try {
+    const config = await configManager.getConfig(request.key);
+    return { 
+      success: true, 
+      config: config 
+    };
+  } catch (error) {
+    console.error('获取配置失败:', error);
+    throw error;
+  }
+}
+
+async function handleSetConfig(request) {
+  try {
+    if (!request.config || typeof request.config !== 'object') {
+      throw new Error('无效的配置数据');
+    }
+    
+    await configManager.setConfig(request.config, true);
+    console.log('配置已保存:', request.config);
+    
+    return { 
+      success: true, 
+      saved: true 
+    };
+  } catch (error) {
+    console.error('保存配置失败:', error);
+    return {
+      success: false,
+      error: error.message
+    };
+  }
+}
+
+async function handleTestApiConnection(request) {
+  try {
+    const apiKey = request.apiKey;
+    const apiModel = request.apiModel || 'gpt-3.5-turbo';
+    
+    if (!apiKey) {
+      throw new Error('API Key不能为空');
+    }
+    
+    if (!apiKey.startsWith('sk-')) {
+      throw new Error('API Key格式错误，应以"sk-"开头');
+    }
+    
+    console.log('Testing API connection with model:', apiModel);
+    
+    // TODO: 在Task #005中实现真正的API连接测试
+    // 这里先返回模拟的成功结果
+    return {
+      success: true,
+      connected: true,
+      model: apiModel,
+      message: 'API连接测试通过（模拟结果）',
+      latency: Math.floor(Math.random() * 1000) + 500 // 模拟延迟
+    };
+  } catch (error) {
+    console.error('API连接测试失败:', error);
+    return {
+      success: false,
+      connected: false,
+      error: error.message
+    };
+  }
+}
 
 async function handleResetConfig(request) {
   try {
