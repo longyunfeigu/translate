@@ -7,6 +7,15 @@ importScripts('error-handler.js');
 importScripts('storage-service.js');
 importScripts('config-manager.js');
 
+// 导入新的消息传递组件
+importScripts('../messaging/message-types.js');
+importScripts('../messaging/connection-manager.js');
+importScripts('../utils/message-validator.js');
+
+// 导入翻译相关服务
+importScripts('../api/openai-client.js');
+importScripts('../api/translation-service.js');
+
 console.log('Web Translation Plugin background script loaded');
 
 // 记录扩展启动时间
@@ -29,6 +38,16 @@ const configManager = new ConfigManager(storageService);
 
 // 初始化消息路由器
 const messageRouter = new MessageRouter();
+
+// 初始化连接管理器
+const connectionManager = new ConnectionManager();
+
+// 初始化消息验证器
+const messageValidator = new EnhancedMessageValidator();
+
+// 初始化OpenAI客户端和翻译服务
+let openaiClient = null;
+let translationService = null;
 
 // 消息队列和状态管理
 const messageQueue = new Map();
@@ -55,6 +74,9 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     if (details.reason === 'update') {
       await cleanupExpiredData();
     }
+    
+    // 初始化翻译服务
+    await initializeTranslationService();
     
     console.log('Extension initialization completed');
   } catch (error) {
@@ -326,6 +348,18 @@ function initializeMessageSystem() {
   messageRouter.register('getStorageStats', handleGetStorageStats);
   messageRouter.register('testApiConnection', handleTestApiConnection, { rateLimit: 10 });
   
+  // 新的翻译相关处理器
+  messageRouter.register('getTranslationHistory', handleGetTranslationHistory, { rateLimit: 20 });
+  messageRouter.register('clearTranslationHistory', handleClearTranslationHistory, { rateLimit: 5 });
+  messageRouter.register('batchTranslate', handleBatchTranslate, { rateLimit: 5, timeout: 300000 });
+  messageRouter.register('detectLanguage', handleDetectLanguage, { rateLimit: 100 });
+  messageRouter.register('getSupportedLanguages', handleGetSupportedLanguages);
+  messageRouter.register('getTranslationStats', handleGetTranslationStats);
+  
+  // 连接管理相关处理器
+  messageRouter.register('getConnectionStats', handleGetConnectionStats);
+  messageRouter.register('getActiveConnections', handleGetActiveConnections);
+  
   console.log('Message handling system initialized');
 }
 
@@ -591,28 +625,124 @@ async function handleClearErrors(request) {
   };
 }
 
-// 翻译文本 (占位函数，将在后续任务中实现)
-async function translateText(text, targetLang) {
-  console.log('Translate request:', { text, targetLang });
-  
-  // TODO: 在任务005中实现OpenAI API集成
-  return {
-    translatedText: `[翻译功能待实现] ${text}`,
-    sourceLanguage: 'auto',
-    targetLanguage: targetLang,
-    cached: false
-  };
+// 初始化翻译服务
+async function initializeTranslationService() {
+  try {
+    const config = await configManager.getConfig();
+    
+    if (config.apiKey) {
+      openaiClient = new OpenAIClient(config.apiKey, {
+        model: config.apiModel,
+        timeout: config.timeout || 30000,
+        retryAttempts: config.retryAttempts || 3
+      });
+      
+      translationService = new TranslationService(openaiClient, storageService, configManager);
+      console.log('Translation service initialized successfully');
+    } else {
+      console.warn('Translation service not initialized: API key not configured');
+    }
+  } catch (error) {
+    console.error('Failed to initialize translation service:', error);
+  }
 }
 
-// 测试API连接 (占位函数)
-async function testApiConnection() {
+// 翻译文本 (完整实现)
+async function translateText(text, targetLang, options = {}) {
+  console.log('Translate request:', { text: text?.substring(0, 50), targetLang });
+  
+  try {
+    // 确保翻译服务已初始化
+    if (!translationService) {
+      await initializeTranslationService();
+    }
+    
+    if (!translationService) {
+      throw new Error('翻译服务未配置，请先设置OpenAI API密钥');
+    }
+    
+    // 执行翻译
+    const result = await translationService.translate(text, {
+      targetLang,
+      ...options
+    });
+    
+    console.log('Translation completed:', {
+      originalLength: text.length,
+      translatedLength: result.translatedText.length,
+      fromCache: result.fromCache,
+      processingTime: result.processingTime
+    });
+    
+    return result;
+    
+  } catch (error) {
+    console.error('Translation failed:', error);
+    
+    // 返回错误结果，保持接口一致性
+    return {
+      originalText: text,
+      translatedText: `[翻译失败: ${error.message}]`,
+      sourceLang: 'unknown',
+      targetLang: targetLang,
+      fromCache: false,
+      tokensUsed: 0,
+      processingTime: 0,
+      error: error.message
+    };
+  }
+}
+
+// 测试API连接 (完整实现)
+async function testApiConnection(apiKey = null, apiModel = null) {
   console.log('Testing API connection');
   
-  // TODO: 在任务005中实现API连接测试
-  return {
-    connected: false,
-    message: 'API connection test not yet implemented'
-  };
+  try {
+    // 如果没有提供密钥，从配置中获取
+    if (!apiKey) {
+      const config = await configManager.getConfig();
+      apiKey = config.apiKey;
+      apiModel = apiModel || config.apiModel;
+    }
+    
+    if (!apiKey) {
+      throw new Error('未配置API密钥');
+    }
+    
+    // 创建临时客户端进行测试
+    const testClient = new OpenAIClient(apiKey, {
+      model: apiModel || 'gpt-3.5-turbo',
+      timeout: 15000
+    });
+    
+    // 执行简单的API调用测试
+    const startTime = Date.now();
+    const testResult = await testClient.chatCompletion([
+      { role: 'user', content: 'Hello' }
+    ], {
+      maxTokens: 10,
+      temperature: 0
+    });
+    
+    const latency = Date.now() - startTime;
+    
+    return {
+      connected: true,
+      model: apiModel || 'gpt-3.5-turbo',
+      latency: latency,
+      message: 'API连接测试成功',
+      tokensUsed: testResult.usage?.total_tokens || 0
+    };
+    
+  } catch (error) {
+    console.error('API connection test failed:', error);
+    
+    return {
+      connected: false,
+      error: error.message,
+      message: `API连接测试失败: ${error.message}`
+    };
+  }
 }
 
 // Service Worker错误处理
@@ -855,6 +985,201 @@ async function handleGetStorageStats(request) {
     };
   } catch (error) {
     console.error('获取存储统计失败:', error);
+    throw error;
+  }
+}
+
+// 新的翻译相关处理器实现
+
+async function handleGetTranslationHistory(request) {
+  try {
+    if (!translationService) {
+      await initializeTranslationService();
+    }
+    
+    if (!translationService) {
+      throw new Error('翻译服务未初始化');
+    }
+    
+    const limit = request.limit || 50;
+    const history = await translationService.getTranslationHistory(limit);
+    
+    return {
+      success: true,
+      history,
+      count: history.length
+    };
+  } catch (error) {
+    console.error('获取翻译历史失败:', error);
+    throw error;
+  }
+}
+
+async function handleClearTranslationHistory(request) {
+  try {
+    if (!translationService) {
+      await initializeTranslationService();
+    }
+    
+    if (!translationService) {
+      throw new Error('翻译服务未初始化');
+    }
+    
+    const result = await translationService.clearTranslationHistory();
+    
+    return {
+      success: true,
+      ...result
+    };
+  } catch (error) {
+    console.error('清空翻译历史失败:', error);
+    throw error;
+  }
+}
+
+async function handleBatchTranslate(request) {
+  try {
+    if (!Array.isArray(request.texts) || request.texts.length === 0) {
+      throw new Error('批量翻译文本数组不能为空');
+    }
+    
+    if (!translationService) {
+      await initializeTranslationService();
+    }
+    
+    if (!translationService) {
+      throw new Error('翻译服务未初始化');
+    }
+    
+    const options = {
+      targetLang: request.targetLang || 'zh-CN',
+      sourceLang: request.sourceLang || 'auto',
+      style: request.style || 'standard',
+      batchSize: request.batchSize || 5
+    };
+    
+    const results = await translationService.translateBatch(request.texts, options);
+    
+    return {
+      success: true,
+      results,
+      totalTexts: request.texts.length,
+      successfulTranslations: results.filter(r => !r.error).length
+    };
+  } catch (error) {
+    console.error('批量翻译失败:', error);
+    throw error;
+  }
+}
+
+async function handleDetectLanguage(request) {
+  try {
+    if (!request.text || typeof request.text !== 'string') {
+      throw new Error('检测语言需要文本参数');
+    }
+    
+    if (!translationService) {
+      await initializeTranslationService();
+    }
+    
+    if (!translationService) {
+      throw new Error('翻译服务未初始化');
+    }
+    
+    const detectedLang = await translationService.detectLanguage(request.text);
+    
+    return {
+      success: true,
+      detectedLanguage: detectedLang,
+      text: request.text.substring(0, 100) // 只返回前100字符
+    };
+  } catch (error) {
+    console.error('语言检测失败:', error);
+    throw error;
+  }
+}
+
+async function handleGetSupportedLanguages(request) {
+  try {
+    if (!translationService) {
+      await initializeTranslationService();
+    }
+    
+    if (!translationService) {
+      throw new Error('翻译服务未初始化');
+    }
+    
+    const languages = translationService.getSupportedLanguages();
+    
+    return {
+      success: true,
+      languages
+    };
+  } catch (error) {
+    console.error('获取支持语言失败:', error);
+    throw error;
+  }
+}
+
+async function handleGetTranslationStats(request) {
+  try {
+    if (!translationService) {
+      await initializeTranslationService();
+    }
+    
+    if (!translationService) {
+      throw new Error('翻译服务未初始化');
+    }
+    
+    const stats = translationService.getStats();
+    
+    return {
+      success: true,
+      stats
+    };
+  } catch (error) {
+    console.error('获取翻译统计失败:', error);
+    throw error;
+  }
+}
+
+// 连接管理相关处理器
+
+async function handleGetConnectionStats(request) {
+  try {
+    const stats = connectionManager.getStats();
+    
+    return {
+      success: true,
+      stats
+    };
+  } catch (error) {
+    console.error('获取连接统计失败:', error);
+    throw error;
+  }
+}
+
+async function handleGetActiveConnections(request) {
+  try {
+    const connections = connectionManager.getActiveConnections();
+    
+    // 过滤敏感信息
+    const filteredConnections = connections.map(conn => ({
+      id: conn.connectionId,
+      name: conn.name,
+      connected: conn.connected,
+      connectedAt: conn.connectedAt,
+      messageCount: conn.messageCount,
+      lastHeartbeat: conn.lastHeartbeat
+    }));
+    
+    return {
+      success: true,
+      connections: filteredConnections,
+      count: filteredConnections.length
+    };
+  } catch (error) {
+    console.error('获取活动连接失败:', error);
     throw error;
   }
 }

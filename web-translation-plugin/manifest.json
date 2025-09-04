@@ -29,6 +29,7 @@
     {
       "matches": ["<all_urls>"],
       "js": [
+        "src/messaging/message-types.js",
         "src/content/text-selector.js",
         "src/content/menu-handler.js",
         "src/content/content.js"
