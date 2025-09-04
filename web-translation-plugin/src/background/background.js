@@ -1,9 +1,11 @@
 // Web Translation Plugin - Background Script
 // Service Worker for Chrome Extension Manifest V3
 
-// 导入消息路由系统和错误处理系统
+// 导入消息路由系统、错误处理系统、配置管理器和存储服务
 importScripts('message-router.js');
 importScripts('error-handler.js');
+importScripts('storage-service.js');
+importScripts('config-manager.js');
 
 console.log('Web Translation Plugin background script loaded');
 
@@ -14,6 +16,16 @@ globalThis.extensionStartTime = Date.now();
 const errorHandler = new ErrorHandler();
 const retryHandler = new RetryHandler();
 const errorRecoveryManager = new ErrorRecoveryManager(errorHandler, retryHandler);
+
+// 初始化存储服务和配置管理器
+const storageService = new StorageService({
+  useSync: false, // 使用本地存储，配置数据较多
+  defaultCacheExpiry: 24 * 60 * 60 * 1000, // 24小时
+  autoCleanup: true,
+  cleanupInterval: 60 * 60 * 1000 // 1小时清理一次
+});
+
+const configManager = new ConfigManager(storageService);
 
 // 初始化消息路由器
 const messageRouter = new MessageRouter();
@@ -72,58 +84,33 @@ async function createContextMenu() {
 
 // 设置默认配置
 async function setDefaultSettings() {
-  const defaultSettings = {
-    apiKey: '',
-    apiModel: 'gpt-3.5-turbo',
-    defaultTargetLang: 'zh-CN',
-    translationStyle: 'standard',
-    autoDetectLang: true,
-    showOriginal: false,
-    displayMode: 'popup',
-    enableShortcuts: true,
-    enableContextMenu: true,
-    maxTextLength: 2000,
-    requestTimeout: 30,
-    cacheTranslations: true,
-    // 新增配置项
-    maxRetries: 3,
-    retryDelay: 1000,
-    enableDebugLog: false,
-    cacheExpiry: 24 * 60 * 60 * 1000, // 24小时
-    messageBatchSize: 10
-  };
-  
-  return new Promise((resolve) => {
-    chrome.storage.local.set(defaultSettings, () => {
-      console.log('Default settings saved');
-      resolve();
-    });
-  });
+  try {
+    // 检查是否已有配置
+    const existingConfig = await configManager.getConfig();
+    
+    // 如果已有配置，则不覆盖，只补充缺失的默认值
+    if (existingConfig && Object.keys(existingConfig).length > 0) {
+      console.log('配置已存在，跳过默认设置');
+      return;
+    }
+    
+    // 使用配置管理器的默认配置
+    await configManager.resetConfig();
+    console.log('默认配置已设置');
+  } catch (error) {
+    console.error('设置默认配置失败:', error);
+    throw error;
+  }
 }
 
 // 清理过期数据
 async function cleanupExpiredData() {
   try {
-    const data = await chrome.storage.local.get(null);
-    const now = Date.now();
-    const keysToRemove = [];
-    
-    // 清理过期的翻译缓存
-    Object.keys(data).forEach(key => {
-      if (key.startsWith('cache_')) {
-        const cacheData = data[key];
-        if (cacheData && cacheData.expiry && now > cacheData.expiry) {
-          keysToRemove.push(key);
-        }
-      }
-    });
-    
-    if (keysToRemove.length > 0) {
-      await chrome.storage.local.remove(keysToRemove);
-      console.log(`Cleaned up ${keysToRemove.length} expired cache entries`);
-    }
+    // 使用存储服务清理过期缓存
+    const result = await storageService.cleanupExpiredCache();
+    console.log(`已清理 ${result.cleaned} 个过期缓存项`);
   } catch (error) {
-    console.error('Error cleaning up expired data:', error);
+    console.error('清理过期数据失败:', error);
   }
 }
 
@@ -175,6 +162,15 @@ function initializeMessageSystem() {
   messageRouter.register('getStats', handleGetStats);
   messageRouter.register('getErrorStats', handleGetErrorStats);
   messageRouter.register('clearErrors', handleClearErrors);
+  
+  // 新增配置管理相关处理器
+  messageRouter.register('resetConfig', handleResetConfig, { rateLimit: 5 });
+  messageRouter.register('validateConfig', handleValidateConfig, { rateLimit: 20 });
+  messageRouter.register('getConfigStats', handleGetConfigStats);
+  messageRouter.register('exportConfig', handleExportConfig, { rateLimit: 10 });
+  messageRouter.register('importConfig', handleImportConfig, { rateLimit: 5 });
+  messageRouter.register('getStorageUsage', handleGetStorageUsage);
+  messageRouter.register('getStorageStats', handleGetStorageStats);
   
   console.log('Message handling system initialized');
 }
@@ -267,29 +263,35 @@ async function sendMessageWithRetry(tabId, message, options = {}) {
 
 // 消息处理器实现
 async function handleGetSettings(request) {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(null, (settings) => {
-      resolve({ settings });
-    });
-  });
+  try {
+    const config = await configManager.getConfig();
+    return { 
+      success: true, 
+      settings: config 
+    };
+  } catch (error) {
+    console.error('获取配置失败:', error);
+    throw error;
+  }
 }
 
 async function handleSaveSettings(request) {
-  return new Promise((resolve, reject) => {
+  try {
     if (!request.settings || typeof request.settings !== 'object') {
-      reject(new Error('Invalid settings data'));
-      return;
+      throw new Error('无效的配置数据');
     }
     
-    chrome.storage.local.set(request.settings, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-      } else {
-        console.log('Settings saved:', request.settings);
-        resolve({ saved: true });
-      }
-    });
-  });
+    await configManager.setConfig(request.settings, true);
+    console.log('配置已保存:', request.settings);
+    
+    return { 
+      success: true, 
+      saved: true 
+    };
+  } catch (error) {
+    console.error('保存配置失败:', error);
+    throw error;
+  }
 }
 
 async function handleTranslate(request) {
@@ -305,33 +307,43 @@ async function handleTestApiKey(request) {
 }
 
 async function handleGetCache(request) {
-  const cacheKey = request.cacheKey;
-  if (!cacheKey) {
-    throw new Error('Cache key is required');
+  try {
+    const cacheKey = request.cacheKey;
+    if (!cacheKey) {
+      throw new Error('缓存键是必需的');
+    }
+    
+    const cachedData = await storageService.getCache(cacheKey);
+    
+    if (cachedData !== null) {
+      return { 
+        success: true, 
+        cached: true, 
+        data: cachedData 
+      };
+    } else {
+      return { 
+        success: true, 
+        cached: false 
+      };
+    }
+  } catch (error) {
+    console.error('获取缓存失败:', error);
+    throw error;
   }
-  
-  return new Promise((resolve) => {
-    chrome.storage.local.get(`cache_${cacheKey}`, (result) => {
-      const cacheData = result[`cache_${cacheKey}`];
-      
-      if (cacheData && cacheData.expiry && Date.now() < cacheData.expiry) {
-        resolve({ cached: true, data: cacheData.data });
-      } else {
-        resolve({ cached: false });
-      }
-    });
-  });
 }
 
 async function handleClearCache(request) {
-  const data = await chrome.storage.local.get(null);
-  const keysToRemove = Object.keys(data).filter(key => key.startsWith('cache_'));
-  
-  if (keysToRemove.length > 0) {
-    await chrome.storage.local.remove(keysToRemove);
+  try {
+    const result = await storageService.clearCache();
+    return { 
+      success: true, 
+      cleared: result.cleared 
+    };
+  } catch (error) {
+    console.error('清空缓存失败:', error);
+    throw error;
   }
-  
-  return { cleared: keysToRemove.length };
 }
 
 async function handlePing(request) {
@@ -501,7 +513,125 @@ self.addEventListener('install', (event) => {
 setInterval(() => {
   try {
     errorHandler.cleanup(86400000 * 7); // 清理7天前的错误
+    
+    // 使用存储服务清理过期缓存
+    storageService.cleanupExpiredCache().catch(error => {
+      console.error('定期缓存清理失败:', error);
+    });
   } catch (error) {
     console.error('Error during periodic cleanup:', error);
   }
 }, 3600000); // 每小时执行一次
+
+// 新增配置管理相关处理器实现
+
+async function handleResetConfig(request) {
+  try {
+    await configManager.resetConfig();
+    console.log('配置已重置为默认值');
+    
+    return {
+      success: true,
+      message: '配置已重置为默认值'
+    };
+  } catch (error) {
+    console.error('重置配置失败:', error);
+    throw error;
+  }
+}
+
+async function handleValidateConfig(request) {
+  try {
+    if (!request.config || typeof request.config !== 'object') {
+      throw new Error('无效的配置数据');
+    }
+    
+    const validation = configManager.validateConfig(request.config);
+    
+    return {
+      success: true,
+      valid: validation.valid,
+      errors: validation.errors,
+      config: validation.config
+    };
+  } catch (error) {
+    console.error('验证配置失败:', error);
+    throw error;
+  }
+}
+
+async function handleGetConfigStats(request) {
+  try {
+    const stats = await configManager.getConfigStats();
+    
+    return {
+      success: true,
+      stats
+    };
+  } catch (error) {
+    console.error('获取配置统计失败:', error);
+    throw error;
+  }
+}
+
+async function handleExportConfig(request) {
+  try {
+    const includeSensitive = request.includeSensitive || false;
+    const exportData = await configManager.exportConfig(includeSensitive);
+    
+    return {
+      success: true,
+      exportData
+    };
+  } catch (error) {
+    console.error('导出配置失败:', error);
+    throw error;
+  }
+}
+
+async function handleImportConfig(request) {
+  try {
+    if (!request.configData) {
+      throw new Error('缺少配置数据');
+    }
+    
+    const validate = request.validate !== false; // 默认验证
+    await configManager.importConfig(request.configData, validate);
+    
+    return {
+      success: true,
+      message: '配置导入成功'
+    };
+  } catch (error) {
+    console.error('导入配置失败:', error);
+    throw error;
+  }
+}
+
+async function handleGetStorageUsage(request) {
+  try {
+    const usage = await storageService.getUsage();
+    
+    return {
+      success: true,
+      usage
+    };
+  } catch (error) {
+    console.error('获取存储使用情况失败:', error);
+    throw error;
+  }
+}
+
+async function handleGetStorageStats(request) {
+  try {
+    const stats = storageService.getStats();
+    
+    return {
+      success: true,
+      stats
+    };
+  } catch (error) {
+    console.error('获取存储统计失败:', error);
+    throw error;
+  }
+}
